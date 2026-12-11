@@ -20,6 +20,7 @@
 
 import { humaniseResendError } from '@/lib/ticketing-send'
 import { sanitizeEmailSubject } from '@/lib/email-subject'
+import { deliverableRecipients } from '@/lib/email-deliverable'
 
 export { humaniseResendError }
 
@@ -54,6 +55,15 @@ export async function sendEmail(
   const from = params.from || process.env.NOTIFICATION_FROM_EMAIL || 'Xovera <notifications@xovera.io>'
   const ctx = params.context ? `[${params.context}] ` : ''
 
+  // Drop recipients that can never receive mail (e.g. synthetic kiosk
+  // users at *.kiosk.invalid). Sending to them only produces bounces that
+  // hurt the sender domain's reputation.
+  const recipients = deliverableRecipients(params.to)
+  if (recipients.length === 0) {
+    console.info(`${ctx}No deliverable recipients — email skipped:`, params.subject)
+    return null
+  }
+
   if (!apiKey) {
     if (opts.throwOnMissingKey) {
       throw new Error('RESEND_API_KEY is not set on this deployment.')
@@ -70,7 +80,7 @@ export async function sendEmail(
     },
     body: JSON.stringify({
       from,
-      to: Array.isArray(params.to) ? params.to : [params.to],
+      to: recipients,
       subject: sanitizeEmailSubject(params.subject),
       html: params.html,
       text: params.text,

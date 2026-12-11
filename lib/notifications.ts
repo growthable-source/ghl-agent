@@ -1,5 +1,6 @@
 import { db } from './db'
 import { isStormSuppressed } from './notification-storm'
+import { isUndeliverableEmail } from './email-deliverable'
 
 /**
  * Dispatch a notification to all configured channels for a workspace.
@@ -127,7 +128,7 @@ async function fanOutPerUser(params: {
     const channels = prefByUser.get(m.userId) ?? defaultPreferenceFor(params.event)
     if (channels.length === 0) return
 
-    if (channels.includes('email') && m.user?.email) {
+    if (channels.includes('email') && m.user?.email && !isUndeliverableEmail(m.user.email)) {
       try {
         await dispatchEmail({ email: m.user.email }, params)
       } catch (err: any) {
