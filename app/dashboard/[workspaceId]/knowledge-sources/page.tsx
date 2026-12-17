@@ -136,7 +136,7 @@ export default function KnowledgePipelinePage() {
     if (!workspaceId) return
     setLoading(true)
     try {
-      const res = await fetch(`/api/admin/knowledge-domains?workspaceId=${workspaceId}`)
+      const res = await fetch(`/api/workspaces/${workspaceId}/knowledge/domains`)
       const data = await res.json()
       setDomains(data.domains ?? [])
       setNotMigrated(!!data.notMigrated)

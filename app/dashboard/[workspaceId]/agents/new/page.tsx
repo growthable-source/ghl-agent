@@ -300,7 +300,7 @@ export default function NewAgentWizard() {
   const [knowledgeDomains, setKnowledgeDomains] = useState<Array<{ id: string; name: string; description: string | null; chunkCount: number }>>([])
   const [knowledgePick, setKnowledgePick] = useState<string[] | null>(null)
   useEffect(() => {
-    fetch(`/api/admin/knowledge-domains?workspaceId=${workspaceId}`)
+    fetch(`/api/workspaces/${workspaceId}/knowledge/domains`)
       .then(r => r.json())
       .then(d => setKnowledgeDomains(d.domains ?? []))
       .catch(() => {})

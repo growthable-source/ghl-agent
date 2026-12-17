@@ -51,6 +51,7 @@ interface Widget {
   launcherAgents?: { kind: 'chat' | 'voice' | 'copilot'; agentId: string | null; label: string }[] | null
   launcherIcon?: 'chat' | 'question' | 'letter' | 'logo'
   launcherLetter?: string | null
+  language?: 'auto' | 'en' | 'es'
 }
 
 interface MemberOption {

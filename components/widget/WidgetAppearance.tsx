@@ -16,8 +16,13 @@
  * one place is what stops the two drifting.
  */
 
+import { useEffect, useState } from 'react'
 import { MergeFieldTextarea } from '@/components/MergeFieldHelper'
 import NewBadge from '@/components/NewBadge'
+import {
+  t, resolveWidgetLang, navigatorLanguages, localizeDefaultCopy,
+  type WidgetLang, type WidgetLanguageSetting,
+} from '@/lib/widget/i18n'
 
 export interface WidgetAppearance {
   id: string
@@ -36,6 +41,26 @@ export interface WidgetAppearance {
   position: string
   launcherIcon?: 'chat' | 'question' | 'letter' | 'logo'
   launcherLetter?: string | null
+  // Visitor-facing UI language. 'auto' = match the visitor's browser.
+  // Absent (pre-migration row) behaves as 'en'.
+  language?: WidgetLanguageSetting
+}
+
+export const WIDGET_LANGUAGE_OPTIONS: { value: WidgetLanguageSetting; label: string }[] = [
+  { value: 'auto', label: "Match visitor's browser" },
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Español' },
+]
+
+/**
+ * The language the preview should render in. 'auto' resolves against
+ * the admin's own browser, after mount so SSR and the first client
+ * render agree (navigator doesn't exist on the server).
+ */
+function usePreviewLang(setting: WidgetLanguageSetting | undefined): WidgetLang {
+  const [browser, setBrowser] = useState<string[]>([])
+  useEffect(() => { setBrowser(navigatorLanguages()) }, [])
+  return resolveWidgetLang(setting ?? 'en', browser)
 }
 
 /** Common conversation-surface choices — dark (default) and light. */
@@ -204,6 +229,19 @@ export function WidgetAppearanceFields<W extends WidgetAppearance>({
       </div>
 
       {!isCallType && (
+        <Field label="Language"
+          helper="Language for the widget's buttons, placeholders and notices. Your own title, subtitle and welcome message are shown exactly as you write them.">
+          <select value={widget.language ?? 'en'}
+            onChange={e => update('language' as keyof W, e.target.value as W[keyof W])}
+            className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-sm text-white">
+            {WIDGET_LANGUAGE_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </Field>
+      )}
+
+      {!isCallType && (
         <>
           <Field label="Title">
             <input type="text" value={widget.title} onChange={e => update('title' as keyof W, e.target.value as W[keyof W])}
@@ -328,7 +366,11 @@ export function LauncherBubblePreview({ widget }: { widget: WidgetAppearance }) 
   )
 }
 
-export function ChatPreview({ widget }: { widget: WidgetAppearance }) {
+export function ChatPreview({ widget: raw }: { widget: WidgetAppearance }) {
+  // Same language rules as the embed: visitor-facing chrome in the
+  // chosen language, stock defaults swapped, admin copy untouched.
+  const lang = usePreviewLang(raw.language)
+  const widget = localizeDefaultCopy(lang, raw)
   // Mirror the embed's theme so the preview matches what ships. Kept in
   // sync with lib/widget-theme.ts (surface = bg nudged toward its
   // opposite, muted/border mixed between bg and fg).
@@ -363,13 +405,13 @@ export function ChatPreview({ widget }: { widget: WidgetAppearance }) {
         <div className="flex justify-end">
           <div className="max-w-[80%] px-3 py-2 rounded-2xl rounded-tr-sm text-white text-xs"
             style={{ background: widget.primaryColor }}>
-            Hi! What times are you available for a demo?
+            {t(lang, 'previewVisitorSample')}
           </div>
         </div>
       </div>
       <div className="p-2 border-t" style={{ borderColor: border }}>
         <div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5" style={{ background: surface, border: `1px solid ${border}` }}>
-          <span className="text-[10px] flex-1" style={{ color: muted }}>Type a message…</span>
+          <span className="text-[10px] flex-1" style={{ color: muted }}>{t(lang, 'typeMessage')}</span>
           <div className="w-6 h-6 rounded-full" style={{ background: widget.primaryColor }} />
         </div>
       </div>

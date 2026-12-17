@@ -127,7 +127,7 @@ export default function NewCopilotAgentPage() {
 
   useEffect(() => {
     if (!workspaceId) return
-    fetch(`/api/admin/knowledge-domains?workspaceId=${workspaceId}`)
+    fetch(`/api/workspaces/${workspaceId}/knowledge/domains`)
       .then(r => r.json())
       .then(d => setDomains(d.domains ?? []))
       .catch(() => undefined)

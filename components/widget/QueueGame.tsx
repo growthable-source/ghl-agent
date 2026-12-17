@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { t, type WidgetLang } from '@/lib/widget/i18n'
 
 type Grid = number[][]
 
@@ -98,7 +99,7 @@ const TILE_BG: Record<number, string> = {
   256: '#bd910c', 512: '#c79a09', 1024: '#cfa406', 2048: '#d9af00',
 }
 
-export default function QueueGame({ accent }: { accent: string }) {
+export default function QueueGame({ accent, lang = 'en' }: { accent: string; lang?: WidgetLang }) {
   const [grid, setGrid] = useState<Grid>(() => spawn(spawn(emptyGrid())))
   const [score, setScore] = useState(0)
   const [over, setOver] = useState(false)
@@ -150,7 +151,7 @@ export default function QueueGame({ accent }: { accent: string }) {
     >
       <div className="flex items-center justify-between mb-1.5 px-0.5">
         <span className="text-[10px] font-semibold" style={{ color: accent }}>2048 · {score}</span>
-        <button type="button" onClick={reset} className="text-[10px] text-zinc-400 hover:text-zinc-200">Reset</button>
+        <button type="button" onClick={reset} className="text-[10px] text-zinc-400 hover:text-zinc-200">{t(lang, 'gameReset')}</button>
       </div>
       <div className="grid grid-cols-4 gap-1">
         {grid.flat().map((v, i) => (
@@ -165,10 +166,10 @@ export default function QueueGame({ accent }: { accent: string }) {
       </div>
       {over && (
         <p className="text-[10px] text-center mt-1.5 text-zinc-300">
-          Game over · <button type="button" onClick={reset} className="underline" style={{ color: accent }}>play again</button>
+          {t(lang, 'gameOver')} · <button type="button" onClick={reset} className="underline" style={{ color: accent }}>{t(lang, 'gamePlayAgain')}</button>
         </p>
       )}
-      <p className="text-[9px] text-center mt-1 text-zinc-500">Arrow keys or swipe</p>
+      <p className="text-[9px] text-center mt-1 text-zinc-500">{t(lang, 'gameHint')}</p>
     </div>
   )
 }

@@ -226,7 +226,10 @@ export class GeminiLiveProvider implements RealtimeModelProvider {
       this.onInterrupted?.(canceledEpoch)
       this.responseActive = false
       this.awaitingFreshInputAfterInterrupt = true
-      this.freshInputAfterInterrupt = false
+      // The barge-in words often arrive before the interrupted flag. If they
+      // are already buffered, the next reply answers them and must play;
+      // otherwise the whole next reply was dropped (Copilot ERR-01).
+      this.freshInputAfterInterrupt = this.userBuffer.trim().length > 0
       this.serverInterruptedForInput = true
       if (this.agentBuffer.trim()) {
         this.onTranscript?.({ role: 'agent', text: this.agentBuffer.trim(), final: true })
@@ -396,6 +399,9 @@ export class GeminiLiveProvider implements RealtimeModelProvider {
   }
 
   nudge(text: string): void {
+    // A deliberate system turn is fresh input: its reply must not be
+    // swallowed by a stale barge-in guard.
+    if (this.awaitingFreshInputAfterInterrupt) this.freshInputAfterInterrupt = true
     // turnComplete:true forces the model to take a turn now — this is
     // the proactive trigger that turns a screen-change or idle tick
     // into speech. The model still chooses to stay silent when the

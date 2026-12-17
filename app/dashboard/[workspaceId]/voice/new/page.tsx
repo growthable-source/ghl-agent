@@ -251,7 +251,7 @@ export default function VoiceWizardPage() {
 
   // Knowledge domains fetcher
   useEffect(() => {
-    fetch(`/api/admin/knowledge-domains?workspaceId=${workspaceId}`)
+    fetch(`/api/workspaces/${workspaceId}/knowledge/domains`)
       .then(r => r.ok ? r.json() : { domains: [] })
       .then(d => setKnowledgeDomains(Array.isArray(d.domains) ? d.domains : []))
       .catch(() => setKnowledgeDomains([]))

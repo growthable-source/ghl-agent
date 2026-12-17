@@ -192,6 +192,45 @@ describe('GeminiLiveProvider response epochs and echo', () => {
     ])
   })
 
+  it('plays the reply when the barge-in words arrived before the interrupted flag', async () => {
+    const provider = new GeminiLiveProvider()
+    const audio: string[] = []
+    provider.onAudioOutput = data => audio.push(data)
+    const connected = provider.connect(cfg)
+    await settle()
+    connections[0].callbacks.onmessage({ setupComplete: {} })
+    await connected
+
+    connections[0].callbacks.onmessage({
+      serverContent: { modelTurn: { parts: [{ inlineData: { data: 'first', mimeType: 'audio/pcm' } }] } },
+    })
+    connections[0].callbacks.onmessage({ serverContent: { inputTranscription: { text: 'no te escucho' } } })
+    connections[0].callbacks.onmessage({ serverContent: { interrupted: true } })
+    connections[0].callbacks.onmessage({
+      serverContent: { modelTurn: { parts: [{ inlineData: { data: 'answer', mimeType: 'audio/pcm' } }] } },
+    })
+
+    expect(audio).toEqual(['first', 'answer'])
+  })
+
+  it('plays a proactive nudge reply after an interruption with no new speech', async () => {
+    const provider = new GeminiLiveProvider()
+    const audio: string[] = []
+    provider.onAudioOutput = data => audio.push(data)
+    const connected = provider.connect(cfg)
+    await settle()
+    connections[0].callbacks.onmessage({ setupComplete: {} })
+    await connected
+
+    connections[0].callbacks.onmessage({ serverContent: { interrupted: true } })
+    provider.nudge('screen changed')
+    connections[0].callbacks.onmessage({
+      serverContent: { modelTurn: { parts: [{ inlineData: { data: 'cue', mimeType: 'audio/pcm' } }] } },
+    })
+
+    expect(audio).toEqual(['cue'])
+  })
+
   it.each([
     ['let me check that now stop please', 'let me check that now', 'stop please'],
     ['dejame revisar eso ahora no espera', 'déjame revisar eso ahora', 'no espera'],

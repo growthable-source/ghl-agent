@@ -177,4 +177,24 @@ describe('RollingPreActivationAudio', () => {
     expect(audio.drain()).toEqual(['BBBB', 'CCCC'])
     expect(audio.byteLength).toBe(0)
   })
+
+  it('plays reply audio on a 1:1 surface even before any user transcript arrives', () => {
+    const lifecycle = new TurnLifecycle({ now: () => 1_000 })
+    expect(lifecycle.responseAudio()).toBe(true)
+    lifecycle.turnComplete()
+    expect(lifecycle.responseAudio()).toBe(true)
+  })
+
+  it('reopens on a 1:1 surface after an interruption', () => {
+    const lifecycle = new TurnLifecycle({ now: () => 1_000 })
+    lifecycle.userTranscript('hola', true)
+    expect(lifecycle.responseAudio()).toBe(true)
+    lifecycle.interrupted()
+    expect(lifecycle.responseAudio()).toBe(true)
+  })
+
+  it('keeps the strict gate in meetings that require direct address', () => {
+    const lifecycle = new TurnLifecycle({ now: () => 1_000, requireDirectAddress: true, addressNames: ['Nova'] })
+    expect(lifecycle.responseAudio()).toBe(false)
+  })
 })

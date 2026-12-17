@@ -83,7 +83,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       .slice(0, 40)
   }
   if (Array.isArray(body.knowledgeDomainIds)) {
-    data.knowledgeDomainIds = body.knowledgeDomainIds.filter((d): d is string => typeof d === 'string').slice(0, 50)
+    const requested = body.knowledgeDomainIds.filter((d): d is string => typeof d === 'string').slice(0, 50)
+    // Only keep domains that belong to this workspace, so a stale or foreign
+    // id can't leave the agent "linked" to nothing.
+    const owned = requested.length
+      ? await (db as any).knowledgeDomain.findMany({
+          where: { workspaceId, id: { in: requested } },
+          select: { id: true },
+        })
+      : []
+    const ownedIds = new Set(owned.map((d: { id: string }) => d.id))
+    data.knowledgeDomainIds = requested.filter(id => ownedIds.has(id))
   }
   if (body.procedureMode === 'simple' || body.procedureMode === 'advanced') data.procedureMode = body.procedureMode
   if (Array.isArray(body.blocks)) {

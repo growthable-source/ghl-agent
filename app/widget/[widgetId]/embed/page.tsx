@@ -8,6 +8,11 @@ import { playNotificationSound } from '@/lib/notification-sound'
 import { resolveVisitorCookieId } from '@/lib/widget-iframe-cookie'
 import ChatMarkdown from '@/components/ChatMarkdown'
 import QueueGame from '@/components/widget/QueueGame'
+import {
+  t, resolveWidgetLang, navigatorLanguages, speechLangFor, dirFor,
+  localizeDefaultCopy, localizeServerText,
+  type WidgetLang, type WidgetStringKey, type WidgetLanguageSetting,
+} from '@/lib/widget/i18n'
 
 interface WidgetConfig {
   id: string
@@ -34,6 +39,8 @@ interface WidgetConfig {
   }
   /** Footer branding line; '' when removed. Defaults to "Powered by Growthable". */
   poweredBy?: string
+  /** Widget chrome language. 'auto' = follow the visitor's browser. */
+  language?: WidgetLanguageSetting
 }
 
 interface Msg {
@@ -58,6 +65,14 @@ export default function WidgetEmbedPage() {
   const publicKey = searchParams.get('pk') || ''
 
   const [config, setConfig] = useState<WidgetConfig | null>(null)
+  // Visitor-facing language: the widget setting wins; 'auto' (or no
+  // config yet, e.g. the "Chat unavailable" screen) follows the browser.
+  const lang: WidgetLang = resolveWidgetLang(config?.language ?? 'auto', navigatorLanguages())
+  const L = (key: WidgetStringKey, vars?: Record<string, string | number>) => t(lang, key, vars)
+  // Long-lived closures (SSE handler, async callbacks) read the latest
+  // language through this ref instead of capturing a stale one.
+  const langRef = useRef<WidgetLang>(lang)
+  langRef.current = lang
   const [visitorId, setVisitorId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
   // 'active' = AI driving. 'handed_off' = operator took over (visitor
@@ -199,7 +214,7 @@ export default function WidgetEmbedPage() {
       if (!res.ok) {
         const e = await res.json().catch(() => ({}))
         if (e.code === 'NOT_GEMINI' || e.code === 'GEMINI_INACTIVE') return 'fallback'
-        setVoiceError(e.error || 'Could not start the call')
+        setVoiceError(localizeServerText(langRef.current, e.error, 'voiceStartFailed'))
         setVoiceState('error')
         return 'error'
       }
@@ -226,7 +241,7 @@ export default function WidgetEmbedPage() {
         })
         return await r.json().catch(() => ({ error: 'tool failed' }))
       }
-      provider.onError = msg => { setVoiceError(msg); setVoiceState('error') }
+      provider.onError = msg => { setVoiceError(localizeServerText(langRef.current, msg, 'voiceErrorBody')); setVoiceState('error') }
       provider.onEnded = () => { void stopGeminiVoice() }
 
       await provider.connect({ connection, tools, vendorConfig })
@@ -238,7 +253,7 @@ export default function WidgetEmbedPage() {
       setVoiceState('live')
       return 'ok'
     } catch (err) {
-      setVoiceError(err instanceof Error ? err.message : 'Voice call failed')
+      setVoiceError(localizeServerText(langRef.current, err instanceof Error ? err.message : '', 'voiceStartFailed'))
       setVoiceState('error')
       geminiMicRef.current?.stop()
       geminiPlayerRef.current?.stop()
@@ -254,6 +269,15 @@ export default function WidgetEmbedPage() {
   // server stops talking to us without the TCP layer noticing (mobile
   // networks, suspended laptops), we'll force a reconnect ourselves.
   const lastSeenAtRef = useRef<number>(Date.now())
+
+  // The embed is its own document (iframe / hosted tab), so it owns
+  // <html lang>/dir: screen readers, hyphenation and the browser's
+  // translate prompt all key off it.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    document.documentElement.lang = lang
+    document.documentElement.dir = dirFor(lang)
+  }, [lang])
 
   // Stop dictation on unmount. Without this the SpeechRecognition
   // instance keeps the browser's mic indicator on after the widget
@@ -280,7 +304,11 @@ export default function WidgetEmbedPage() {
       .then(r => r.json())
       .then(data => {
         if (data.error) { setError(data.error); return }
-        setConfig(data)
+        // Swap the untouched stock English defaults (title, subtitle,
+        // welcome, "Powered by") for the visitor's language. Anything the
+        // admin typed is left exactly as written.
+        const cfgLang = resolveWidgetLang(data.language ?? 'auto', navigatorLanguages())
+        setConfig(localizeDefaultCopy(cfgLang, data as WidgetConfig))
         // If widget requires identity, show the form — unless the host
         // page already supplied an email (vemail), in which case the
         // visitor is pre-identified and the gate would just be friction.
@@ -546,7 +574,7 @@ export default function WidgetEmbedPage() {
       } else if (data.type === 'agent_typing') {
         setTyping(!!data.isTyping)
       } else if (data.type === 'agent_error') {
-        setMessages(m => [...m, { id: 'err-' + Date.now(), role: 'system', content: data.message || 'Something went wrong.' }])
+        setMessages(m => [...m, { id: 'err-' + Date.now(), role: 'system', content: localizeServerText(langRef.current, data.message, 'genericError') }])
       } else if (data.type === 'agent_paused') {
         // The AI is paused (stop condition fired, or a takeover is in
         // flight) and won't reply to this message. Without this handler the
@@ -559,7 +587,7 @@ export default function WidgetEmbedPage() {
           setMessages(m => [...m, {
             id: 'sys-paused-' + Date.now(),
             role: 'system',
-            content: "You've been passed to our team — someone will be with you shortly.",
+            content: t(langRef.current, 'passedToTeam'),
           }])
         }
       } else if (data.type === 'assignment_changed') {
@@ -585,7 +613,7 @@ export default function WidgetEmbedPage() {
             setMessages(m => [...m, {
               id: 'sys-assigned-' + Date.now(),
               role: 'system',
-              content: `${display} from our team joined the chat.`,
+              content: t(langRef.current, 'humanJoined', { name: display }),
             }])
             return { name: display, image: null }
           })
@@ -631,7 +659,7 @@ export default function WidgetEmbedPage() {
           setMessages(m => [...m, {
             id: 'sys-ended-' + Date.now(),
             role: 'system',
-            content: 'This chat has been closed by our team. Thanks for reaching out!',
+            content: t(langRef.current, 'chatClosedByTeam'),
           }])
           // Auto-prompt rating if the visitor hasn't already submitted one.
           // The CSAT modal de-dupes via setCsatStatus and a short
@@ -767,7 +795,7 @@ export default function WidgetEmbedPage() {
         setVisitorId(data.visitorId)
         setNeedsIdentity(false)
         if (data.recoveryEmailed) setRecoveryEmailed(true)
-      } else setError(data.error || 'Failed to start chat')
+      } else setError(localizeServerText(lang, data.error, 'startChatFailed'))
     } finally { setSending(false) }
   }
 
@@ -794,7 +822,7 @@ export default function WidgetEmbedPage() {
         body: JSON.stringify({ content }),
       })
     } catch (err: any) {
-      setError('Failed to send — check your connection')
+      setError(L('sendFailed'))
     } finally { setSending(false) }
   }
 
@@ -833,7 +861,7 @@ export default function WidgetEmbedPage() {
         body: JSON.stringify({ content: text }),
       })
     } catch (err: any) {
-      setError('Failed to send — check your connection')
+      setError(L('sendFailed'))
     } finally { setSending(false) }
   }
 
@@ -857,12 +885,12 @@ export default function WidgetEmbedPage() {
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setUploadError(data.error || `Upload failed (HTTP ${res.status})`)
+        setUploadError(localizeServerText(lang, data.error || `Upload failed (HTTP ${res.status})`, 'uploadFailed'))
         return
       }
       // SSE will broadcast the new visitor_message — no local insert needed.
     } catch (err: any) {
-      setUploadError(err?.message || 'Upload failed')
+      setUploadError(localizeServerText(lang, err?.message, 'uploadFailed'))
     } finally { setUploading(false) }
   }
 
@@ -902,7 +930,7 @@ export default function WidgetEmbedPage() {
           : [])
       }
     } catch (err: any) {
-      setError('Could not start a new chat — check your connection')
+      setError(L('newChatFailed'))
     }
   }
 
@@ -922,13 +950,13 @@ export default function WidgetEmbedPage() {
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setTranscriptStatus({ kind: 'err', msg: data.error || 'Send failed' })
+        setTranscriptStatus({ kind: 'err', msg: localizeServerText(lang, data.error, 'transcriptSendFailed') })
       } else {
-        setTranscriptStatus({ kind: 'ok', msg: `Sent to ${data.sentTo}` })
+        setTranscriptStatus({ kind: 'ok', msg: L('transcriptSentTo', { email: data.sentTo }) })
         setTranscriptEmail('')
       }
     } catch (err: any) {
-      setTranscriptStatus({ kind: 'err', msg: err?.message || 'Send failed' })
+      setTranscriptStatus({ kind: 'err', msg: localizeServerText(lang, err?.message, 'transcriptSendFailed') })
     } finally { setTranscriptSending(false) }
   }
 
@@ -944,10 +972,10 @@ export default function WidgetEmbedPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setCsatStatus({ kind: 'err', msg: data.error || 'Could not save rating' })
+        setCsatStatus({ kind: 'err', msg: localizeServerText(lang, data.error, 'csatSaveFailed') })
         return
       }
-      setCsatStatus({ kind: 'ok', msg: 'Thanks — your feedback was sent.' })
+      setCsatStatus({ kind: 'ok', msg: L('csatThanks') })
       setTimeout(() => { setCsatOpen(false); setCsatRating(0); setCsatComment(''); setCsatStatus(null) }, 1400)
     } finally { setCsatSubmitting(false) }
   }
@@ -956,7 +984,7 @@ export default function WidgetEmbedPage() {
     if (typeof window === 'undefined') return
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
     if (!SR) {
-      setUploadError("Voice typing isn't supported in this browser. Try Chrome or Edge.")
+      setUploadError(L('dictationUnsupported'))
       return
     }
     if (dictating) {
@@ -967,7 +995,9 @@ export default function WidgetEmbedPage() {
     const rec = new SR()
     rec.continuous = true
     rec.interimResults = true
-    rec.lang = 'en-US'
+    // Recognise in the widget's language (keeps the visitor's regional
+    // variant, e.g. es-AR; otherwise es-MX / en-US).
+    rec.lang = speechLangFor(lang, navigatorLanguages())
     let finalText = ''
     rec.onresult = (e: any) => {
       let interim = ''
@@ -993,8 +1023,8 @@ export default function WidgetEmbedPage() {
     return (
       <div className="min-h-screen flex items-center justify-center p-8 bg-zinc-950 text-zinc-300 text-sm">
         <div className="max-w-sm text-center">
-          <p className="text-red-400 font-semibold mb-2">Chat unavailable</p>
-          <p className="text-zinc-500">{error}</p>
+          <p className="text-red-400 font-semibold mb-2">{L('chatUnavailable')}</p>
+          <p className="text-zinc-500">{localizeServerText(lang, error, 'genericError')}</p>
         </div>
       </div>
     )
@@ -1052,7 +1082,8 @@ export default function WidgetEmbedPage() {
             target="_blank"
             rel="noopener noreferrer"
             className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors"
-            title="Get live help on a screen share"
+            title={L('liveHelpTitle')}
+            aria-label={L('liveHelpTitle')}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <rect x="2" y="4" width="20" height="13" rx="2" />
@@ -1064,7 +1095,8 @@ export default function WidgetEmbedPage() {
           <button
             onClick={() => setVoiceOpen(true)}
             className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors"
-            title="Start voice call"
+            title={L('startVoiceCall')}
+            aria-label={L('startVoiceCall')}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
@@ -1075,8 +1107,8 @@ export default function WidgetEmbedPage() {
           <button
             onClick={() => setMenuOpen(o => !o)}
             className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors"
-            title="More options"
-            aria-label="More options"
+            title={L('moreOptions')}
+            aria-label={L('moreOptions')}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <circle cx="12" cy="5" r="1.4" fill="currentColor" />
@@ -1092,13 +1124,13 @@ export default function WidgetEmbedPage() {
                   onClick={() => { setMenuOpen(false); startNewConversation() }}
                   className="w-full text-left px-4 py-2.5 text-xs text-zinc-200 hover:bg-zinc-900 transition-colors flex items-center gap-2"
                 >
-                  <span>🔄</span> Start new conversation
+                  <span>🔄</span> {L('menuNewConversation')}
                 </button>
                 <button
                   onClick={() => { setMenuOpen(false); setMessages([]); }}
                   className="w-full text-left px-4 py-2.5 text-xs text-zinc-200 hover:bg-zinc-900 transition-colors flex items-center gap-2 border-t border-zinc-800"
                 >
-                  <span>🧹</span> Clear chat (local only)
+                  <span>🧹</span> {L('menuClearChat')}
                 </button>
                 <button
                   onClick={() => {
@@ -1109,7 +1141,7 @@ export default function WidgetEmbedPage() {
                   }}
                   className="w-full text-left px-4 py-2.5 text-xs text-zinc-200 hover:bg-zinc-900 transition-colors flex items-center gap-2 border-t border-zinc-800"
                 >
-                  <span>✉️</span> Email me a transcript
+                  <span>✉️</span> {L('menuEmailTranscript')}
                 </button>
                 <button
                   onClick={() => {
@@ -1119,7 +1151,7 @@ export default function WidgetEmbedPage() {
                   }}
                   className="w-full text-left px-4 py-2.5 text-xs text-zinc-200 hover:bg-zinc-900 transition-colors flex items-center gap-2 border-t border-zinc-800"
                 >
-                  <span>⭐</span> Rate this chat
+                  <span>⭐</span> {L('menuRateChat')}
                 </button>
               </div>
             </>
@@ -1145,10 +1177,10 @@ export default function WidgetEmbedPage() {
           )}
           <p className="text-[11px] flex-1 min-w-0 truncate">
             <span className="font-semibold text-zinc-100">{assignedHuman.name}</span>
-            <span className="text-zinc-400"> from the team is here to help</span>
+            <span className="text-zinc-400">{L('assigneeSuffix')}</span>
           </p>
           <span className="text-[10px] text-emerald-300 font-medium inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> live
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> {L('liveBadge')}
           </span>
         </div>
       )}
@@ -1161,14 +1193,14 @@ export default function WidgetEmbedPage() {
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full animate-pulse shrink-0" style={{ background: accent }} />
             <p className="text-[11px] flex-1 min-w-0">
-              <span className="font-semibold text-zinc-100">You&rsquo;re #{queueInfo.position} in line</span>
+              <span className="font-semibold text-zinc-100">{L('queuePosition', { position: queueInfo.position })}</span>
               {queueInfo.estimatedWaitSecs > 0 && (
-                <span className="text-zinc-400"> · ~{Math.max(1, Math.ceil(queueInfo.estimatedWaitSecs / 60))} min</span>
+                <span className="text-zinc-400">{L('queueWait', { minutes: Math.max(1, Math.ceil(queueInfo.estimatedWaitSecs / 60)) })}</span>
               )}
             </p>
           </div>
           <p className="text-[10px] text-zinc-400 mt-1">
-            {config.queue?.message || 'Our assistant can keep helping while you wait.'}
+            {config.queue?.message || L('queueDefaultMessage')}
           </p>
           {(config.queue?.gameEnabled || config.queue?.emailTicketEnabled) && (
             <div className="flex items-center gap-2 mt-2">
@@ -1178,7 +1210,7 @@ export default function WidgetEmbedPage() {
                   onClick={() => setGameOpen(o => !o)}
                   className="text-[11px] font-medium px-2.5 py-1 rounded-full border border-zinc-700 text-zinc-200 hover:bg-zinc-800 transition-colors"
                 >
-                  {gameOpen ? 'Hide game' : '🎮 Play while you wait'}
+                  {gameOpen ? L('hideGame') : L('playWhileWaiting')}
                 </button>
               )}
               {config.queue?.emailTicketEnabled && followupState !== 'done' && (
@@ -1205,22 +1237,23 @@ export default function WidgetEmbedPage() {
                     required
                     value={followupEmail}
                     onChange={e => setFollowupEmail(e.target.value)}
-                    placeholder="Email me a follow-up"
+                    placeholder={L('followupPlaceholder')}
+                    aria-label={L('followupPlaceholder')}
                     className="flex-1 min-w-0 text-[11px] rounded-full px-2.5 py-1 bg-zinc-900 border border-zinc-700 text-zinc-100 outline-none"
                   />
                   <button type="submit" disabled={followupState === 'sending'} className="text-[11px] font-medium px-2 py-1 rounded-full text-white disabled:opacity-50" style={{ background: accent }}>
-                    {followupState === 'sending' ? '…' : 'Send'}
+                    {followupState === 'sending' ? '…' : L('send')}
                   </button>
                 </form>
               )}
               {followupState === 'done' && (
-                <span className="text-[10px] text-emerald-300">✓ We&rsquo;ll follow up by email.</span>
+                <span className="text-[10px] text-emerald-300">{L('followupDone')}</span>
               )}
             </div>
           )}
           {gameOpen && config.queue?.gameEnabled && (
             <div className="mt-2.5">
-              <QueueGame accent={accent} />
+              <QueueGame accent={accent} lang={lang} />
             </div>
           )}
         </div>
@@ -1233,30 +1266,30 @@ export default function WidgetEmbedPage() {
       {recoveryEmailed && (
         <div className="px-4 py-2 border-b text-[11px] flex items-center justify-between"
           style={{ background: 'rgba(245,158,11,0.10)', borderColor: 'rgba(245,158,11,0.30)', color: 'var(--accent-amber, #f59e0b)' }}>
-          <span>We sent you a link to resume your previous chat. Check your email to pick up where you left off.</span>
+          <span>{L('recoveryEmailed')}</span>
           <button
             onClick={() => setRecoveryEmailed(false)}
             className="font-semibold ml-3 hover:text-white transition-colors"
-            aria-label="Dismiss"
-          >Got it</button>
+            aria-label={L('dismiss')}
+          >{L('gotIt')}</button>
         </div>
       )}
 
       {networkOffline && (
         <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-[11px] text-amber-300 flex items-center justify-between">
-          <span>You&apos;re offline. Your messages will send once you&apos;re back online.</span>
+          <span>{L('offlineBanner')}</span>
           <button
             onClick={reconnectStream}
             className="font-semibold text-amber-200 hover:text-white transition-colors"
-          >Try again</button>
+          >{L('tryAgain')}</button>
         </div>
       )}
 
       {/* Launcher chooser — pick the kind of help before the thread starts */}
       {needsChoice && !conversationId && (config.launcher?.length ?? 0) > 0 && (
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <h2 className="text-base font-semibold mb-1">What do you need help with?</h2>
-          <p className="text-xs text-zinc-400 mb-5">Pick an option and we&apos;ll get you to the right place.</p>
+          <h2 className="text-base font-semibold mb-1">{L('chooserTitle')}</h2>
+          <p className="text-xs text-zinc-400 mb-5">{L('chooserSubtitle')}</p>
           <div className="w-full max-w-[260px] space-y-2.5">
             {config.launcher!.map(entry => (
               <button
@@ -1300,20 +1333,22 @@ export default function WidgetEmbedPage() {
       {/* Identity form (hard-gated) */}
       {needsIdentity && !visitorId ? (
         <form onSubmit={submitIdentity} className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <h2 className="text-base font-semibold mb-1">Let&apos;s get started</h2>
-          <p className="text-xs text-zinc-400 mb-5">Leave your details and we&apos;ll reply right here.</p>
+          <h2 className="text-base font-semibold mb-1">{L('identityTitle')}</h2>
+          <p className="text-xs text-zinc-400 mb-5">{L('identitySubtitle')}</p>
           <input
             type="text"
             value={name}
             onChange={e => setName(e.target.value)}
-            placeholder="Your name (optional)"
+            placeholder={L('namePlaceholder')}
+            aria-label={L('namePlaceholder')}
             className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-white placeholder-zinc-600 mb-2 focus:outline-none focus:border-zinc-500"
           />
           <input
             type="email"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            placeholder="Email *"
+            placeholder={L('emailPlaceholder')}
+            aria-label={L('emailPlaceholder')}
             required
             className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-white placeholder-zinc-600 mb-3 focus:outline-none focus:border-zinc-500"
           />
@@ -1323,7 +1358,7 @@ export default function WidgetEmbedPage() {
             className="w-full max-w-sm py-2.5 rounded-lg text-sm font-semibold text-white hover:opacity-90 transition-colors disabled:opacity-50"
             style={{ background: accent }}
           >
-            {sending ? 'Starting…' : 'Start chat'}
+            {sending ? L('starting') : L('startChat')}
           </button>
         </form>
       ) : (
@@ -1343,7 +1378,7 @@ export default function WidgetEmbedPage() {
                 && messages.findIndex((x, i) => i > idx && x.role === 'agent') === -1
               return (
                 <div key={m.id}>
-                  <MessageBubble msg={m} accent={accent} />
+                  <MessageBubble msg={m} accent={accent} lang={lang} />
                   {isLastAgent && m.quickReplies && m.quickReplies.length > 0 && (
                     <div className="flex flex-wrap gap-2 mt-2 pl-2">
                       {m.quickReplies.map(qr => (
@@ -1369,7 +1404,7 @@ export default function WidgetEmbedPage() {
             )}
             {dragOver && (
               <div className="absolute inset-0 bg-zinc-950/85 border-2 border-dashed border-zinc-500 rounded-lg flex items-center justify-center pointer-events-none">
-                <p className="text-sm text-zinc-300">Drop to attach</p>
+                <p className="text-sm text-zinc-300">{L('dropToAttach')}</p>
               </div>
             )}
           </div>
@@ -1385,17 +1420,17 @@ export default function WidgetEmbedPage() {
                 {ticketInfo ? (
                   <>
                     <p className="text-sm font-medium text-zinc-200 mb-1">
-                      We&apos;ve created ticket <span className="font-mono">#{ticketInfo.number}</span>
+                      {L('ticketCreatedPrefix')} <span className="font-mono">#{ticketInfo.number}</span>
                     </p>
                     <p className="text-[11px] text-zinc-400 mb-3">
-                      We&apos;ll follow up via email at <span className="font-mono text-zinc-200">{ticketInfo.email}</span>.
+                      {L('ticketFollowupPrefix')} <span className="font-mono text-zinc-200">{ticketInfo.email}</span>.
                     </p>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm font-medium text-zinc-200 mb-1">This chat has ended</p>
+                    <p className="text-sm font-medium text-zinc-200 mb-1">{L('chatEnded')}</p>
                     <p className="text-[11px] text-zinc-500 mb-3">
-                      Thanks for reaching out. Need more help?
+                      {L('chatEndedSubtitle')}
                     </p>
                   </>
                 )}
@@ -1408,7 +1443,7 @@ export default function WidgetEmbedPage() {
                     }}
                     className="text-[11px] font-medium px-3 py-1.5 rounded border border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors"
                   >
-                    Rate this chat
+                    {L('rateChat')}
                   </button>
                   <button
                     type="button"
@@ -1424,7 +1459,7 @@ export default function WidgetEmbedPage() {
                     className="text-[11px] font-medium px-3 py-1.5 rounded text-white transition-opacity hover:opacity-90"
                     style={{ background: accent }}
                   >
-                    Start new chat
+                    {L('startNewChat')}
                   </button>
                 </div>
               </div>
@@ -1438,7 +1473,7 @@ export default function WidgetEmbedPage() {
               </div>
             )}
             {uploading && (
-              <div className="mb-2 text-[11px] text-zinc-400">Uploading…</div>
+              <div className="mb-2 text-[11px] text-zinc-400">{L('uploading')}</div>
             )}
             <div className="flex items-end gap-2">
               <input
@@ -1457,8 +1492,8 @@ export default function WidgetEmbedPage() {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={!conversationId || uploading}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/5 transition-colors disabled:opacity-30"
-                title="Attach a file"
-                aria-label="Attach a file"
+                title={L('attachFile')}
+                aria-label={L('attachFile')}
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13" />
@@ -1474,8 +1509,8 @@ export default function WidgetEmbedPage() {
                     : 'text-zinc-400 hover:text-white hover:bg-white/5'
                 }`}
                 style={dictating ? { background: accent } : undefined}
-                title={dictating ? 'Stop dictation' : 'Voice typing'}
-                aria-label={dictating ? 'Stop dictation' : 'Voice typing'}
+                title={dictating ? L('stopDictation') : L('voiceTyping')}
+                aria-label={dictating ? L('stopDictation') : L('voiceTyping')}
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
@@ -1487,8 +1522,8 @@ export default function WidgetEmbedPage() {
                   onClick={() => setEmojiOpen(o => !o)}
                   disabled={!conversationId}
                   className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/5 transition-colors"
-                  title="Emoji"
-                  aria-label="Emoji"
+                  title={L('emoji')}
+                  aria-label={L('emoji')}
                 >
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -1517,7 +1552,8 @@ export default function WidgetEmbedPage() {
                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e as any) }
                 }}
                 onPaste={onPaste}
-                placeholder={dictating ? 'Listening…' : 'Type a message…'}
+                placeholder={dictating ? L('listening') : L('typeMessage')}
+                aria-label={L('typeMessage')}
                 rows={1}
                 disabled={!conversationId || sending}
                 className="flex-1 resize-none border rounded-lg px-3 py-2 text-sm focus:outline-none max-h-24 placeholder:opacity-60"
@@ -1528,6 +1564,8 @@ export default function WidgetEmbedPage() {
                 disabled={!input.trim() || sending}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-white disabled:opacity-40 hover:opacity-90 transition-opacity"
                 style={{ background: accent }}
+                title={L('sendMessage')}
+                aria-label={L('sendMessage')}
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
@@ -1535,7 +1573,7 @@ export default function WidgetEmbedPage() {
               </button>
             </div>
             {config.poweredBy !== '' && (
-              <p className="text-[9px] text-center mt-2" style={{ color: 'var(--w-muted)' }}>{config.poweredBy || 'Powered by Growthable'}</p>
+              <p className="text-[9px] text-center mt-2" style={{ color: 'var(--w-muted)' }}>{config.poweredBy || L('poweredByDefault')}</p>
             )}
           </form>
           )}
@@ -1545,6 +1583,7 @@ export default function WidgetEmbedPage() {
       {voiceOpen && (
         <VoiceModal
           accent={accent}
+          lang={lang}
           state={voiceState}
           error={voiceError}
           onStart={async () => {
@@ -1561,7 +1600,7 @@ export default function WidgetEmbedPage() {
                 body: JSON.stringify({ conversationId, agentId: voiceAgentChoice ?? undefined }),
               })
               const data = await res.json()
-              if (!res.ok) throw new Error(data.error || 'Failed to start call')
+              if (!res.ok) throw new Error(data.error || '')
               // Dynamic import so the widget bundle stays light for text-only users
               const Vapi = (await import('@vapi-ai/web')).default
               const vapi = new Vapi(data.vapiPublicKey)
@@ -1583,12 +1622,12 @@ export default function WidgetEmbedPage() {
               })
               vapi.on('error', (e: any) => {
                 setVoiceState('error')
-                setVoiceError(e?.message || 'Voice error')
+                setVoiceError(localizeServerText(langRef.current, e?.message, 'voiceErrorBody'))
               })
               await vapi.start(data.assistant)
             } catch (e: any) {
               setVoiceState('error')
-              setVoiceError(e.message || 'Failed to start voice')
+              setVoiceError(localizeServerText(lang, e.message, 'voiceStartFailed'))
             }
           }}
           onHangup={() => {
@@ -1619,8 +1658,8 @@ export default function WidgetEmbedPage() {
             onClick={e => e.stopPropagation()}
             className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-xl p-5 shadow-xl"
           >
-            <p className="text-sm font-semibold text-white mb-1">How was this chat?</p>
-            <p className="text-[11px] text-zinc-500 mb-4">Your feedback helps us train the agent.</p>
+            <p className="text-sm font-semibold text-white mb-1">{L('csatTitle')}</p>
+            <p className="text-[11px] text-zinc-500 mb-4">{L('csatSubtitle')}</p>
             <div className="flex justify-center gap-2 mb-4">
               {[1, 2, 3, 4, 5].map(n => (
                 <button
@@ -1628,7 +1667,7 @@ export default function WidgetEmbedPage() {
                   type="button"
                   onClick={() => setCsatRating(n)}
                   className="text-3xl transition-transform hover:scale-110"
-                  aria-label={`${n} star${n === 1 ? '' : 's'}`}
+                  aria-label={L(n === 1 ? 'csatStarOne' : 'csatStarMany', { n })}
                 >
                   <span style={{ filter: n <= csatRating ? 'none' : 'grayscale(1) opacity(0.3)' }}>⭐</span>
                 </button>
@@ -1638,7 +1677,8 @@ export default function WidgetEmbedPage() {
               value={csatComment}
               onChange={e => setCsatComment(e.target.value)}
               rows={3}
-              placeholder="Anything we could do better? (optional)"
+              placeholder={L('csatPlaceholder')}
+              aria-label={L('csatPlaceholder')}
               className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500 mb-3"
             />
             {csatStatus && (
@@ -1651,7 +1691,7 @@ export default function WidgetEmbedPage() {
                 type="button"
                 onClick={() => setCsatOpen(false)}
                 className="text-xs px-3 py-2 rounded-lg text-zinc-400 hover:text-white transition-colors"
-              >Close</button>
+              >{L('close')}</button>
               <button
                 type="button"
                 onClick={submitCsat}
@@ -1659,7 +1699,7 @@ export default function WidgetEmbedPage() {
                 className="text-xs font-semibold px-4 py-2 rounded-lg text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                 style={{ background: accent }}
               >
-                {csatSubmitting ? 'Sending…' : 'Send feedback'}
+                {csatSubmitting ? L('sending') : L('sendFeedback')}
               </button>
             </div>
           </div>
@@ -1676,13 +1716,14 @@ export default function WidgetEmbedPage() {
             onClick={e => e.stopPropagation()}
             className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-xl p-5 shadow-xl"
           >
-            <p className="text-sm font-semibold text-white mb-1">Email me a transcript</p>
-            <p className="text-[11px] text-zinc-500 mb-4">We&apos;ll send a copy of this conversation so you have a record.</p>
+            <p className="text-sm font-semibold text-white mb-1">{L('transcriptTitle')}</p>
+            <p className="text-[11px] text-zinc-500 mb-4">{L('transcriptSubtitle')}</p>
             <input
               type="email"
               value={transcriptEmail}
               onChange={e => setTranscriptEmail(e.target.value)}
-              placeholder="you@example.com"
+              placeholder={L('transcriptEmailPlaceholder')}
+              aria-label={L('transcriptTitle')}
               required
               className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500 mb-3"
             />
@@ -1696,14 +1737,14 @@ export default function WidgetEmbedPage() {
                 type="button"
                 onClick={() => setTranscriptDialogOpen(false)}
                 className="text-xs px-3 py-2 rounded-lg text-zinc-400 hover:text-white transition-colors"
-              >Close</button>
+              >{L('close')}</button>
               <button
                 type="submit"
                 disabled={transcriptSending || !transcriptEmail.trim()}
                 className="text-xs font-semibold px-4 py-2 rounded-lg text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                 style={{ background: accent }}
               >
-                {transcriptSending ? 'Sending…' : 'Send'}
+                {transcriptSending ? L('sending') : L('send')}
               </button>
             </div>
           </form>
@@ -1714,9 +1755,10 @@ export default function WidgetEmbedPage() {
 }
 
 function VoiceModal({
-  accent, state, error, onStart, onHangup, onClose,
+  accent, lang, state, error, onStart, onHangup, onClose,
 }: {
   accent: string
+  lang: WidgetLang
   state: 'idle' | 'connecting' | 'live' | 'error'
   error: string | null
   onStart: () => void
@@ -1739,16 +1781,16 @@ function VoiceModal({
       </div>
 
       <p className="text-sm font-semibold mb-1">
-        {state === 'idle' && 'Ready to call'}
-        {state === 'connecting' && 'Connecting…'}
-        {state === 'live' && 'On the call'}
-        {state === 'error' && 'Call error'}
+        {state === 'idle' && t(lang, 'voiceReadyTitle')}
+        {state === 'connecting' && t(lang, 'voiceConnectingTitle')}
+        {state === 'live' && t(lang, 'voiceLiveTitle')}
+        {state === 'error' && t(lang, 'voiceErrorTitle')}
       </p>
       <p className="text-xs text-zinc-500 text-center mb-5 max-w-xs">
-        {state === 'idle' && 'You\'ll talk with our AI voice assistant. You can hang up any time.'}
-        {state === 'connecting' && 'Starting a secure connection…'}
-        {state === 'live' && 'Speak naturally. The assistant is listening.'}
-        {state === 'error' && (error || 'Something went wrong. Please try again.')}
+        {state === 'idle' && t(lang, 'voiceReadyBody')}
+        {state === 'connecting' && t(lang, 'voiceConnectingBody')}
+        {state === 'live' && t(lang, 'voiceLiveBody')}
+        {state === 'error' && (error || t(lang, 'voiceErrorBody'))}
       </p>
 
       {state === 'idle' || state === 'error' ? (
@@ -1758,25 +1800,25 @@ function VoiceModal({
             className="text-sm font-semibold px-5 py-2.5 rounded-lg text-white hover:opacity-90 transition-colors"
             style={{ background: accent }}
           >
-            {state === 'error' ? 'Retry' : 'Start call'}
+            {state === 'error' ? t(lang, 'retry') : t(lang, 'startCall')}
           </button>
           <button
             onClick={onClose}
             className="text-sm font-medium px-5 py-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-600 transition-colors"
           >
-            Back to chat
+            {t(lang, 'backToChat')}
           </button>
         </div>
       ) : state === 'connecting' ? (
         <button onClick={onClose} className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
-          Cancel
+          {t(lang, 'cancel')}
         </button>
       ) : (
         <button
           onClick={onHangup}
           className="text-sm font-semibold px-5 py-2.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors"
         >
-          Hang up
+          {t(lang, 'hangUp')}
         </button>
       )}
     </div>
@@ -1789,17 +1831,19 @@ function VoiceModal({
  * "CUR 79.00" form for unknown currency codes. Returns null when the
  * amount can't be parsed — caller hides the line in that case.
  */
-function formatProductPrice(amount: string, currency: string): string | null {
+function formatProductPrice(amount: string, currency: string, lang: WidgetLang = 'en'): string | null {
   const n = Number(amount)
   if (!Number.isFinite(n)) return null
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(n)
+    // en keeps the visitor's own locale (pre-i18n behaviour); other widget
+    // languages format to match the surrounding UI copy.
+    return new Intl.NumberFormat(lang === 'en' ? undefined : speechLangFor(lang, navigatorLanguages()), { style: 'currency', currency }).format(n)
   } catch {
     return `${currency} ${amount}`
   }
 }
 
-function MessageBubble({ msg, accent }: { msg: Msg; accent: string }) {
+function MessageBubble({ msg, accent, lang }: { msg: Msg; accent: string; lang: WidgetLang }) {
   if (msg.role === 'system') {
     return (
       <div className="text-center">
@@ -1825,7 +1869,7 @@ function MessageBubble({ msg, accent }: { msg: Msg; accent: string }) {
           className="max-w-[70%] block rounded-2xl overflow-hidden border border-zinc-700 hover:border-zinc-500 transition-colors"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={msg.content} alt="attachment" className="block w-full h-auto" />
+          <img src={msg.content} alt={t(lang, 'attachmentAlt')} className="block w-full h-auto" />
         </a>
       </div>
     )
@@ -1841,7 +1885,7 @@ function MessageBubble({ msg, accent }: { msg: Msg; accent: string }) {
     let card: { id: string; title: string; price: { amount: string; currency: string }; imageUrl: string | null; url: string } | null = null
     try { card = JSON.parse(msg.content) } catch {}
     if (card?.url) {
-      const priceLabel = formatProductPrice(card.price.amount, card.price.currency)
+      const priceLabel = formatProductPrice(card.price.amount, card.price.currency, lang)
       return (
         <div className={`flex ${isVisitor ? 'justify-end' : 'justify-start'}`}>
           <a
@@ -1866,7 +1910,7 @@ function MessageBubble({ msg, accent }: { msg: Msg; accent: string }) {
                 className="mt-2 inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs font-medium"
                 style={{ background: accent, color: visitorFg }}
               >
-                View product
+                {t(lang, 'viewProduct')}
               </span>
             </div>
           </a>

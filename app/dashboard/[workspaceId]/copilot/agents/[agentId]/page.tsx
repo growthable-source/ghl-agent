@@ -99,7 +99,7 @@ export default function CopilotAgentEditor() {
   const load = useCallback(async () => {
     const [res, domRes] = await Promise.all([
       fetch(`/api/workspaces/${workspaceId}/copilot/agents/${agentId}`),
-      fetch(`/api/admin/knowledge-domains?workspaceId=${workspaceId}`).then(r => r.json()).catch(() => ({})),
+      fetch(`/api/workspaces/${workspaceId}/knowledge/domains`).then(r => r.json()).catch(() => ({})),
     ])
     if (!res.ok) return
     const body = await res.json()
@@ -159,7 +159,7 @@ export default function CopilotAgentEditor() {
   const save = useCallback(async () => {
     setSaving(true)
     try {
-      await fetch(`/api/workspaces/${workspaceId}/copilot/agents/${agentId}`, {
+      const res = await fetch(`/api/workspaces/${workspaceId}/copilot/agents/${agentId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -178,6 +178,11 @@ export default function CopilotAgentEditor() {
           knowledgeDomainIds: domainPick,
         }),
       })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        alert(body.error || `Couldn't save (HTTP ${res.status}). Your changes were not stored.`)
+        return
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } finally {

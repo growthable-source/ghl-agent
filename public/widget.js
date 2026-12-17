@@ -240,12 +240,42 @@
     }
   }
 
+  // ─── Launcher language ──────────────────────────────────────────────
+  // Mirrors lib/widget/i18n.ts for the few strings the HOST page shows
+  // (this file can't import TS). cfg.language: 'auto' | 'en' | 'es';
+  // 'auto' follows the visitor's browser. Stock English defaults stored
+  // on the widget are swapped; anything the admin typed is kept.
+  var LAUNCHER_STRINGS = {
+    en: { openChat: 'Open chat', chat: 'Chat', call: 'Call', talkToUs: 'Talk to us', chatWithUs: 'Chat with us' },
+    es: { openChat: 'Abrir chat', chat: 'Chat', call: 'Llamar', talkToUs: 'Habla con nosotros', chatWithUs: 'Chatea con nosotros' },
+  }
+  function launcherLang(cfg) {
+    var setting = cfg && cfg.language
+    if (setting === 'en' || setting === 'es') return setting
+    var langs = []
+    try { langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''] } catch (_) {}
+    for (var i = 0; i < langs.length; i++) {
+      var base = String(langs[i] || '').toLowerCase().split(/[-_]/)[0]
+      if (LAUNCHER_STRINGS[base]) return base
+    }
+    return 'en'
+  }
+  function ls(cfg, key) {
+    var table = LAUNCHER_STRINGS[launcherLang(cfg)] || LAUNCHER_STRINGS.en
+    return table[key] || LAUNCHER_STRINGS.en[key]
+  }
+  // Admin copy wins; only the untouched English default is localized.
+  function localizedCopy(cfg, value, defaultEn, key) {
+    if (!value) return ls(cfg, key)
+    return value === defaultEn ? ls(cfg, key) : value
+  }
+
   // ─── Chat: floating launcher + chat iframe ──────────────────────────
   function renderChatLauncher(cfg) {
     var position = cfg.position === 'bottom-left' ? 'left' : 'right'
 
     var btn = document.createElement('button')
-    btn.setAttribute('aria-label', 'Open chat')
+    btn.setAttribute('aria-label', ls(cfg, 'openChat'))
     btn.style.cssText = [
       'position:fixed', 'bottom:20px', position + ':20px',
       'width:56px', 'height:56px', 'border-radius:50%',
@@ -281,7 +311,7 @@
       + (locationId ? '&loc=' + encodeURIComponent(locationId) : '')
       + parentContextQuery()
       + identityQuery()
-    var wrap = buildIframe(embedUrl, cfg.title || 'Chat', position, false)
+    var wrap = buildIframe(embedUrl, cfg.title ? localizedCopy(cfg, cfg.title, 'Chat with us', 'chatWithUs') : ls(cfg, 'chat'), position, false)
     document.body.appendChild(wrap)
     state.iframeWrap = wrap
     makeDraggable(btn, wrap, position)
@@ -296,7 +326,8 @@
     var fonts = { sm: '13px', md: '15px', lg: '17px' }
 
     var btn = document.createElement('button')
-    btn.setAttribute('aria-label', cfg.buttonLabel || 'Call')
+    var callLabel = localizedCopy(cfg, cfg.buttonLabel, 'Talk to us', 'talkToUs')
+    btn.setAttribute('aria-label', callLabel || ls(cfg, 'call'))
     var styles = [
       'background:' + cfg.primaryColor,
       'color:' + (cfg.buttonTextColor || '#ffffff'),
@@ -321,7 +352,7 @@
     var iconHtml = ''
     if (cfg.buttonIcon === 'phone') iconHtml = svgPhone()
     else if (cfg.buttonIcon === 'mic') iconHtml = svgMic()
-    btn.innerHTML = iconHtml + '<span>' + escapeHtml(cfg.buttonLabel || 'Talk to us') + '</span>'
+    btn.innerHTML = iconHtml + '<span>' + escapeHtml(callLabel) + '</span>'
     btn.onmouseenter = function () { btn.style.transform = 'translateY(-1px)'; btn.style.boxShadow = '0 6px 18px rgba(0,0,0,0.22)' }
     btn.onmouseleave = function () { btn.style.transform = 'translateY(0)'; btn.style.boxShadow = '0 4px 14px rgba(0,0,0,0.18)' }
     btn.onclick = function () {

@@ -2368,6 +2368,12 @@ model ChatWidget {
   subtitle                  String               @default("We typically reply within a minute")
   welcomeMessage            String               @default("Hi! How can we help?") @db.Text
   position                  String               @default("bottom-right")
+  // Visitor-facing UI language for the widget chrome (buttons,
+  // placeholders, banners). "auto" = follow the visitor's browser,
+  // "en" / "es" = force it. Admin-authored copy (title, welcome, …)
+  // is never translated. Strings live in lib/widget/i18n.ts. Rows that
+  // existed before this column are backfilled to "en" (unchanged UX).
+  language                  String               @default("auto") // auto | en | es
   // Click-to-call button styling
   buttonLabel               String               @default("Talk to us")
   buttonShape               String               @default("pill") // pill | rounded | square

@@ -43,6 +43,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     'brandId', 'agencyUrl', 'poweredByText',
     'autoIdentify', 'launcherAgents',
     'launcherIcon', 'launcherLetter',
+    'language',
   ]
   const data: Record<string, unknown> = {}
   for (const key of allowed) {
@@ -88,6 +89,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }))
   }
 
+  // Widget UI language: known values only.
+  if (data.language !== undefined
+    && !['auto', 'en', 'es'].includes(data.language as string)) {
+    return NextResponse.json({ error: 'language must be one of auto | en | es' }, { status: 400 })
+  }
+
   // Launcher icon: known values only; the letter is normalized to a single
   // uppercase A–Z/0–9 character (empty/invalid -> null, which falls back to
   // the title initial at render time).
@@ -125,7 +132,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const conversationColorKeys = ['backgroundColor', 'textColor']
   // Per-widget AI on/off ships in its own migration.
   const aiToggleKeys = ['aiEnabled', 'humanEnabled']
-  const tolerantKeys = [...ctcKeys, ...routingKeys, ...brandKeys, ...whitelabelKeys, ...launcherKeys, ...launcherIconKeys, ...conversationColorKeys, ...aiToggleKeys]
+  // Widget UI language ships in its own migration.
+  const languageKeys = ['language']
+  const tolerantKeys = [...ctcKeys, ...routingKeys, ...brandKeys, ...whitelabelKeys, ...launcherKeys, ...launcherIconKeys, ...conversationColorKeys, ...aiToggleKeys, ...languageKeys]
   const touchesTolerant = tolerantKeys.some(k => data[k] !== undefined)
 
   try {

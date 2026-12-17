@@ -57,6 +57,7 @@ export default function EmbeddedWidgetBuilder({
           position: d.position,
           launcherIcon: d.launcherIcon,
           launcherLetter: d.launcherLetter,
+          language: d.language,
           isActive: d.isActive,
         }),
       })

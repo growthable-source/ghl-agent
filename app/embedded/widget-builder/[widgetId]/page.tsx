@@ -33,7 +33,7 @@ export default async function Page({ params }: { params: Promise<{ widgetId: str
       primaryColor: true, backgroundColor: true, textColor: true,
       logoUrl: true, title: true, subtitle: true,
       welcomeMessage: true, position: true, launcherIcon: true,
-      launcherLetter: true, isActive: true, publicKey: true,
+      launcherLetter: true, language: true, isActive: true, publicKey: true,
     },
   })
   if (!widget) return <SignedOut reason="no_widget" />

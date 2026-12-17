@@ -86,6 +86,20 @@ export class TurnLifecycle {
     return this.followUpAvailable && this.now() <= this.followUpUntil
   }
 
+  /**
+   * On 1:1 surfaces (public help page, staff run page) every model reply is
+   * meant for the one person present. Gemini's input transcription can land
+   * after, or never before, the reply audio, so waiting for a user transcript
+   * to open the gate silently muted whole replies (Copilot ERR-01).
+   * Meetings (requireDirectAddress) keep the strict gate.
+   */
+  private openForOneToOne(): void {
+    if (this.requireDirectAddress || this.canOutput) return
+    this.responseAllowed = true
+    this.activation = 'one_to_one'
+    this.setState('ADDRESSED')
+  }
+
   get canOutput(): boolean {
     return this.responseAllowed && (this.currentState === 'ADDRESSED' || this.currentState === 'RESPONDING')
   }
@@ -136,6 +150,7 @@ export class TurnLifecycle {
   }
 
   responseAudio(atMs = this.now()): boolean {
+    this.openForOneToOne()
     if (!this.canOutput) return false
     if (!this.traceId && this.lastAddressedInputAt > 0) {
       this.ensureTrace(this.lastAddressedInputAt)
@@ -159,6 +174,7 @@ export class TurnLifecycle {
   }
 
   toolCallStarted(): void {
+    this.openForOneToOne()
     if (!this.canOutput) return
     if (!this.traceId && this.lastAddressedInputAt > 0) {
       this.ensureTrace(this.lastAddressedInputAt)

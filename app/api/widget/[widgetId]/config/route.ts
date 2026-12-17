@@ -107,6 +107,23 @@ export async function GET(req: NextRequest, { params }: Params) {
     /* defaults = queue off */
   }
 
+  // Visitor-facing UI language ('auto' | 'en' | 'es'). Read in its own
+  // tolerant query rather than in widget-auth's shared select so a
+  // pending migration can't knock the whole widget onto the fallback
+  // select. Missing column / error → 'en' (the pre-feature behaviour).
+  let language: 'auto' | 'en' | 'es' = 'en'
+  try {
+    const { db } = await import('@/lib/db')
+    const { normalizeLanguageSetting } = await import('@/lib/widget/i18n')
+    const row = (await db.chatWidget.findUnique({
+      where: { id: w.id },
+      select: { language: true } as any,
+    })) as unknown as { language?: string | null } | null
+    if (row?.language) language = normalizeLanguageSetting(row.language)
+  } catch {
+    language = 'en'
+  }
+
   // ── Launcher options ────────────────────────────────────────────────
   // Up to 2 validated entries. chat/voice entries must point at an
   // ACTIVE agent in the widget's workspace (stale ids drop out silently);
@@ -175,6 +192,9 @@ export async function GET(req: NextRequest, { params }: Params) {
     autoIdentify: (w as { autoIdentify?: boolean }).autoIdentify !== false,
     launcher,
     poweredBy,
+    // Widget chrome language. The embed resolves 'auto' against the
+    // visitor's navigator.language (see lib/widget/i18n.ts).
+    language,
   }, {
     headers: {
       ...headers,
